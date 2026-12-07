@@ -1,14 +1,12 @@
 import { chromeExecutable } from './chrome-path.mjs';
 // tests/deliver-layout-e2e.mjs — what a delivery from AI must look like.
 //
-// 歐哥's spec (2026-11-05): 當 AI 由產物丟出來給人看的時候,預設不管是什麼類型的檔案都要
-// 跳出來可以看,而且不應該出現三分之二的畫面,如果是同一有給一疊的話,應該要出現三個欄位的
-// 那一種,然後整疊都要在中間。
+// A single-file delivery opens at the user's remembered reader size (threecol on a fresh
+// profile), while a multi-file pile stays three-column with the whole pile centred. Delivery
+// must also clear filters that would hide the delivered files.
 //
-// The "two-thirds screen" state before this: a projection switched to the `wide` layout
-// (tree | reader, the card stack hidden behind the reader at 0 width) so the left third
-// was dead, and a pile left the stack squeezed into the left half of the right third with
-// the whole thing off-centre. The type chips could also hide the delivered file.
+// This preserves the legibility checks while allowing single-file opens to use the saved
+// reader-size preference added on 2026-12-07.
 //
 // Pinned here, at 1920x1080 and 1440x900, with an md-only type filter preset in
 // localStorage (so a delivered .png would be hidden by the chips without the fix):
@@ -161,13 +159,13 @@ async function run(width, height, shotSuffix) {
   // the type chips must not hide it from the stack either
   const names = await page.evaluate(() => window.__dbg.fileNames(20));
   ok(names.includes('zebra-shot.png'), tag + ' the delivered png is a card in the stack, not hidden by the chips', names);
-  // and no dead third: the reader fills the screen instead of a 2/3 split
+  // A single delivery keeps the user's size preference; a fresh profile defaults to threecol.
   const single = await page.evaluate(() => {
     const r = document.getElementById('reader').getBoundingClientRect();
     return { mode: window.__dbg.mode(), w: r.width, vw: innerWidth };
   });
-  ok(single.mode === 'full', tag + ' a single delivery takes the whole view, not the wide 2/3 layout', single);
-  ok(single.w > single.vw * 0.95, tag + ' the reader pane is essentially full width', single);
+  ok(single.mode === 'threecol', tag + ' a single delivery defaults to the one-third layout instead of forcing full', single);
+  ok(single.w > 0 && single.w < single.vw * 0.95, tag + ' the reader is visible without taking the full width', single);
   const nameFilter = await page.evaluate(() => document.getElementById('searchBox').value);
   ok(nameFilter === '', tag + ' the name filter is cleared for the delivery', nameFilter);
   await page.screenshot({ path: path.join(SHOTS, 'deliver-single' + shotSuffix + '.png') });

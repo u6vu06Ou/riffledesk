@@ -20,6 +20,7 @@ import { TAB_X_ZONE, TAB_AI_ZONE, tabBadgeAt } from './thumbs.js';
 import { copyTabForAI } from './tabcopy.js';
 import { loadSharedPrefs, sharedPrefsNow, postSharedPrefs } from './prefs.js';
 import { initNameHits, onQuery as nameHitsQuery, keydown as nameHitsKey, setExts as setNameHitExts } from './namehits.js';
+import { readReaderSize, writeReaderSize } from './readersize.js';
 
 const canvas = document.getElementById('gl');
 const treeEl = document.getElementById('tree');
@@ -358,6 +359,12 @@ function setMode(next) {
   if (stack.extracted) stack.restage(readerRectFor(mode));
 }
 
+// Only explicit size controls persist a choice; automatic setMode calls must not.
+function chooseReaderSize(next) {
+  writeReaderSize(next);
+  setMode(next);
+}
+
 addEventListener('resize', () => {
   applyFracs(fracs);
   // 視窗大小變了＝卡堆欄寬也變了：沒有閱讀欄的版面一樣落回我的視角
@@ -571,7 +578,7 @@ const tree = new FolderTree(treeEl, {
     previewCrowCancel(); tabsMode.drop(); exitPseudo(false); dropPile();
     // wide／full 時卡堆是藏起來的：點樹卻不換版面＝畫面零回饋，看起來像卡住。
     // 點樹就是要逛檔案 → 回三欄讓點到的資料夾的卡真的露出來。
-    // （投影走 tree.lock 也會經過這裡，但 projectOpen 緊接著會 setMode('wide') 蓋回來）
+    // （投影走 tree.lock 也會經過這裡，但 projectOpen 緊接著會還原使用者記住的閱讀大小）
     if (!PANEL && (mode === 'wide' || mode === 'full')) setMode('threecol');
     lockedFolder = sel.path;
     return loadFolder(sel.path);
@@ -1239,7 +1246,7 @@ function openInReader(file) {
     reader.open(file).then(() => { clickToTextMs = Math.round(performance.now() - clickT0); });
     return;
   }
-  if (mode === 'twocol') setMode('threecol');
+  if (mode === 'twocol') setMode(readReaderSize());
   reader.show();                               // panel fades in over the flying card
   reader.open(file).then(() => {
     clickToTextMs = Math.round(performance.now() - clickT0);
@@ -1299,7 +1306,7 @@ function updateSizeBtn() {
   btnSize.textContent = SIZE_LABEL[mode] || '1/3';
   btnSize.title = t('sizeTitle', { cur: SIZE_LABEL[mode] || '1/3', next: SIZE_LABEL[SIZE_CYCLE[mode]] });
 }
-document.getElementById('btnSize').addEventListener('click', () => setMode(SIZE_CYCLE[mode] || 'threecol'));
+document.getElementById('btnSize').addEventListener('click', () => chooseReaderSize(SIZE_CYCLE[mode] || 'threecol'));
 updateSizeBtn();
 document.getElementById('btnTree').addEventListener('click', () => setTreeCollapsed(!treeCollapsed));
 syncTreeBtn();
@@ -1523,11 +1530,11 @@ addEventListener('keydown', e => {
     else if (pileState) closePile();   // reading inside a pile: first Esc puts the file back, this one leaves
     else if (mode === 'threecol') putBack();
   } else if (e.key === 'f' || e.key === 'F') {
-    if (!PANEL && isReading()) setMode(mode === 'full' ? 'threecol' : 'full');
+    if (!PANEL && isReading()) chooseReaderSize(mode === 'full' ? 'threecol' : 'full');
   } else if (e.key === 't' || e.key === 'T') {
     tabsMode.toggle();               // T ＝ 分頁模式開關（跟工具列「分頁」鈕同一件事）
   } else if (e.key === '2') {
-    if (!PANEL && isReading()) setMode(mode === 'wide' ? 'threecol' : 'wide');
+    if (!PANEL && isReading()) chooseReaderSize(mode === 'wide' ? 'threecol' : 'wide');
   }
 });
 
@@ -2609,9 +2616,12 @@ async function projectOpen(path, line) {
   stack.readingPath = f.path;
   stack.poke();
   if (PANEL) reader.setOpen(true);   // 側邊欄：?open=／投影也走整欄閱讀覆層（以前開了個看不見的右欄）
-  // 交付要能看：閱讀欄整個畫面（full），不是留一條死左欄的 2/3 版面。
-  // 已經在 full 就原地換檔，不重切；要逛檔案按 Esc／點樹就會離開（onLock 會回三欄）。
-  else if (mode !== 'full') setMode('full');
+  // 單檔交付沿用使用者最後明示選擇的閱讀大小；從未選過就是 1/3。
+  // 這裡只讀取、不保存：tree.lock／Esc 等自動版面切換都不能覆寫選擇。
+  else {
+    const size = readReaderSize();
+    if (mode !== size) setMode(size);
+  }
   reader.show();
   await reader.open(f);
   if (stale()) return false;

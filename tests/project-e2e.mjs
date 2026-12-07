@@ -132,8 +132,9 @@ async function main() {
   ok(r1.status === 200 && r1.body.delivered === 1, 'POST accepted and delivered to 1 tab', r1);
   await page.waitForFunction(() => window.__dbg.panel().open && window.__dbg.panel().file === 'single.md');
   ok(true, 'reader opened the projected file');
-  ok(await page.evaluate(() => document.body.classList.contains('mode-full')), 'projection switched to the full-width reader (no dead third)');
-  ok((await page.evaluate(() => window.__dbg.mode())) === 'full', 'layout state machine reports full');
+  ok(await page.evaluate(() => document.body.classList.contains('mode-threecol')), 'first-ever projection defaults to the one-third reader');
+  ok((await page.evaluate(() => window.__dbg.mode())) === 'threecol', 'layout state machine reports threecol');
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === null, 'opening a file does not invent a saved size');
   const dbgScroll = await page.evaluate(async () => {
     const b = document.getElementById('readerBody');
     const before = b.scrollTop;
@@ -218,6 +219,40 @@ async function main() {
   await sleep(800);
   ok((await page.evaluate(() => window.__dbg.panel().file)) === 'one.md', 'returning to the foreground opens the newest held file');
 
+  // ---------- 4c. explicit reader sizes persist; automatic layout switches do not
+  await page.click('#btnSize'); // threecol -> wide
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'wide', 'size button saves wide');
+  await page.keyboard.press('2');
+  ok((await page.evaluate(() => window.__dbg.mode())) === 'threecol', '2 toggles wide back to threecol');
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'threecol', '2 saves threecol');
+  await page.keyboard.press('2');
+  await page.keyboard.press('Escape'); // wide -> threecol, automatic
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'wide', 'Escape does not overwrite the saved wide choice');
+  await page.evaluate(() => window.__dbg.setMode('full'));
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'wide', 'internal full-screen switch does not overwrite saved wide');
+  await post(page, { path: SINGLE });
+  await page.waitForFunction(() => window.__dbg.mode() === 'wide');
+  ok(true, 'a new CLI-delivered open restores the saved wide size');
+  await page.keyboard.press('F'); // wide -> full
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'full', 'F saves full');
+  await page.evaluate(() => window.__dbg.setMode('twocol'));
+  await post(page, { path: SINGLE });
+  await page.waitForFunction(() => window.__dbg.mode() === 'full');
+  ok(true, 'a delivery from the closed reader restores full too');
+  await page.keyboard.press('F'); // full -> threecol
+  await page.evaluate(() => {
+    window.__dbg.setMode('twocol');
+    localStorage.setItem('riffleReaderSize', 'not-a-mode');
+  });
+  await post(page, { path: SINGLE });
+  await page.waitForFunction(() => window.__dbg.mode() === 'threecol');
+  ok((await page.evaluate(() => localStorage.getItem('riffleReaderSize'))) === 'not-a-mode', 'bad stored data falls back without being rewritten internally');
+  await page.click('#btnSize'); // threecol -> wide; leave a real choice for the URL tests below
+  await page.evaluate(() => window.__dbg.setMode('twocol'));
+  ok(await page.evaluate(() => window.__dbg.openFileByName('one.md')), 'ordinary card open is available');
+  await page.waitForFunction(() => window.__dbg.mode() === 'wide');
+  ok(true, 'ordinary card opens restore the saved size too');
+
   // ---------- 5. screenshot: the new ⚙ options
   await page.evaluate(() => window.__dbg.setTheme('dark'));
   await page.click('#btnSettings');
@@ -260,8 +295,8 @@ async function main() {
   await page.waitForFunction(() => window.__dbg && window.__dbg.ready(), null, { timeout: 20000 });
   await page.waitForFunction(() => window.__dbg.panel().open && window.__dbg.panel().file === 'single.md', null, { timeout: 15000 });
   ok(true, 'url projection opened the reader');
-  ok(await page.evaluate(() => document.body.classList.contains('mode-full')), 'url projection also lands on the full-width reader');
-  ok((await page.evaluate(() => window.__dbg.mode())) === 'full', 'url projection sets the state machine to full');
+  ok(await page.evaluate(() => document.body.classList.contains('mode-wide')), 'url projection restores the reader size chosen before reload');
+  ok((await page.evaluate(() => window.__dbg.mode())) === 'wide', 'url projection sets the state machine to saved wide');
   await page.waitForFunction(() => window.__dbg.projLine() != null, null, { timeout: 5000 }).catch(() => {});
   const urlLine = await page.evaluate(() => window.__dbg.projLine());
   ok(urlLine != null && urlLine > 0, 'url projection scrolled to the line', urlLine);
@@ -278,7 +313,7 @@ async function main() {
   await page.waitForFunction(() => window.__dbg && window.__dbg.ready(), null, { timeout: 20000 });
   await page.waitForFunction(() => window.__dbg.panel().open && window.__dbg.panel().file === 'single.md', null, { timeout: 15000 });
   ok(true, 'url projection without a line still opens the file');
-  ok(await page.evaluate(() => document.body.classList.contains('mode-full')), 'still full-width without a line');
+  ok(await page.evaluate(() => document.body.classList.contains('mode-wide')), 'still uses saved wide without a line');
   ok(!/[?&]open=/.test(await page.evaluate(() => location.search)), 'url without a line is cleared too');
 
   // ---------- 9. URL projection of a missing path → in-page toast, no errors, no params
